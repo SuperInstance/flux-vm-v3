@@ -1,6 +1,6 @@
+use crate::check::{aviation_preset, temperature_preset, Constraint};
 /// Built-in benchmarking utilities
 use crate::vm::FluxVM;
-use crate::check::{aviation_preset, temperature_preset, Constraint};
 
 pub struct BenchResult {
     pub checks_per_sec: f64,
@@ -35,7 +35,11 @@ pub fn bench_constraints(constraints: &[Constraint], iterations: u64) -> BenchRe
         checks_per_sec: if secs > 0.0 { count as f64 / secs } else { 0.0 },
         total_checks: count,
         elapsed_secs: secs,
-        avg_ns: if count > 0 { elapsed.as_nanos() as f64 / count as f64 } else { 0.0 },
+        avg_ns: if count > 0 {
+            elapsed.as_nanos() as f64 / count as f64
+        } else {
+            0.0
+        },
     }
 }
 

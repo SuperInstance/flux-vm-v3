@@ -25,11 +25,15 @@ pub struct ParallelBatch {
     checks: Vec<ConstraintCheck>,
 }
 
+impl Default for ParallelBatch {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl ParallelBatch {
     pub fn new() -> Self {
-        Self {
-            checks: Vec::new(),
-        }
+        Self { checks: Vec::new() }
     }
 
     pub fn add(&mut self, check: ConstraintCheck) {

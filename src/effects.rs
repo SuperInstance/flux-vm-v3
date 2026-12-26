@@ -2,9 +2,9 @@
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum EffectMode {
-    Silent,  // Do nothing, just track
-    Log,     // Log to provenance
-    Halt,    // Stop execution on violation
+    Silent,    // Do nothing, just track
+    Log,       // Log to provenance
+    Halt,      // Stop execution on violation
     Broadcast, // Would send to fleet (stub)
 }
 

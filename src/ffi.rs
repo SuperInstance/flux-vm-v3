@@ -20,8 +20,13 @@ use std::slice;
 ///
 /// Returns:
 ///   0 on success, nonzero on error
+/// # Safety
+///
+/// `latents` must point to `n_rooms * latent_dim` readable `f32` values and
+/// `violations` must point to `n_rooms` writable `u8` values for the duration
+/// of the call.
 #[no_mangle]
-pub extern "C" fn flux_check_batch(
+pub unsafe extern "C" fn flux_check_batch(
     latents: *const c_float,
     n_rooms: c_int,
     latent_dim: c_int,
@@ -81,22 +86,23 @@ mod tests {
 
     #[test]
     fn test_flux_check_batch_all_pass() {
-        let latents = vec![
-            0.0f32, 0.0f32, 0.0f32, 0.0f32,
-            0.0f32, 0.0f32, 0.0f32, 0.0f32,
+        let latents = [
+            0.0f32, 0.0f32, 0.0f32, 0.0f32, 0.0f32, 0.0f32, 0.0f32, 0.0f32,
         ];
         let mut violations = vec![0u8; 2];
 
-        let ret = flux_check_batch(
-            latents.as_ptr(),
-            2,
-            4,
-            -10.0,
-            10.0,
-            100.0,
-            10.0,
-            violations.as_mut_ptr(),
-        );
+        let ret = unsafe {
+            flux_check_batch(
+                latents.as_ptr(),
+                2,
+                4,
+                -10.0,
+                10.0,
+                100.0,
+                10.0,
+                violations.as_mut_ptr(),
+            )
+        };
 
         assert_eq!(ret, 0);
         assert_eq!(violations, vec![0, 0]);
@@ -104,22 +110,24 @@ mod tests {
 
     #[test]
     fn test_flux_check_batch_bounds_violation() {
-        let latents = vec![
-            0.0f32, 0.0f32, 0.0f32, 0.0f32,
-            20.0f32, 0.0f32, 0.0f32, 0.0f32,  // room 1 violates bounds
+        let latents = [
+            0.0f32, 0.0f32, 0.0f32, 0.0f32, 20.0f32, 0.0f32, 0.0f32,
+            0.0f32, // room 1 violates bounds
         ];
         let mut violations = vec![0u8; 2];
 
-        let ret = flux_check_batch(
-            latents.as_ptr(),
-            2,
-            4,
-            -10.0,
-            10.0,
-            100.0,
-            10.0,
-            violations.as_mut_ptr(),
-        );
+        let ret = unsafe {
+            flux_check_batch(
+                latents.as_ptr(),
+                2,
+                4,
+                -10.0,
+                10.0,
+                100.0,
+                10.0,
+                violations.as_mut_ptr(),
+            )
+        };
 
         assert_eq!(ret, 0);
         assert_eq!(violations, vec![0, 1]);
@@ -127,22 +135,23 @@ mod tests {
 
     #[test]
     fn test_flux_check_batch_l2_violation() {
-        let latents = vec![
-            0.0f32, 0.0f32, 0.0f32, 0.0f32,
-            10.0f32, 10.0f32, 10.0f32, 10.0f32,  // L2 ≈ 20
+        let latents = [
+            0.0f32, 0.0f32, 0.0f32, 0.0f32, 10.0f32, 10.0f32, 10.0f32, 10.0f32, // L2 ≈ 20
         ];
         let mut violations = vec![0u8; 2];
 
-        let ret = flux_check_batch(
-            latents.as_ptr(),
-            2,
-            4,
-            -50.0,
-            50.0,
-            15.0,  // max L2 = 15
-            100.0,
-            violations.as_mut_ptr(),
-        );
+        let ret = unsafe {
+            flux_check_batch(
+                latents.as_ptr(),
+                2,
+                4,
+                -50.0,
+                50.0,
+                15.0, // max L2 = 15
+                100.0,
+                violations.as_mut_ptr(),
+            )
+        };
 
         assert_eq!(ret, 0);
         assert_eq!(violations, vec![0, 1]);
@@ -153,9 +162,9 @@ mod tests {
 // VM Lifecycle FFI — Path B: Full VM Integration
 // ════════════════════════════════════════════════════════════
 
-use std::os::raw::{c_void, c_uint, c_ulonglong};
-use crate::vm::{FluxVM, VmResult};
 use crate::check::Constraint;
+use crate::vm::FluxVM;
+use std::os::raw::{c_uint, c_ulonglong, c_void};
 
 /// Opaque handle to a FluxVM instance.
 pub struct FluxVmHandle {
@@ -173,8 +182,12 @@ pub extern "C" fn flux_vm_new() -> *mut c_void {
 }
 
 /// Destroy a FLUX VM instance created by flux_vm_new().
+/// # Safety
+///
+/// `vm` must be null or a pointer previously returned by `flux_vm_new` that
+/// has not already been freed.
 #[no_mangle]
-pub extern "C" fn flux_vm_free(vm: *mut c_void) {
+pub unsafe extern "C" fn flux_vm_free(vm: *mut c_void) {
     if !vm.is_null() {
         unsafe {
             let _ = Box::from_raw(vm as *mut FluxVmHandle);
@@ -190,8 +203,12 @@ pub extern "C" fn flux_vm_free(vm: *mut c_void) {
 ///   len:    length of bytecode in bytes
 ///
 /// Returns 0 on success, -1 on null pointer, -2 on VM error.
+/// # Safety
+///
+/// `vm` must be a valid handle from `flux_vm_new`, and `data` must point to
+/// `len` readable bytes for the duration of the call.
 #[no_mangle]
-pub extern "C" fn flux_vm_load_bytecode(
+pub unsafe extern "C" fn flux_vm_load_bytecode(
     vm: *mut c_void,
     data: *const c_uchar,
     len: c_uint,
@@ -208,25 +225,29 @@ pub extern "C" fn flux_vm_load_bytecode(
 /// Load a single scalar constraint [lo, hi] into the VM.
 ///
 /// The VM stores this as the first constraint used by RangeCheck / BatchCheck.
+/// # Safety
+///
+/// `vm` must be a valid handle from `flux_vm_new`.
 #[no_mangle]
-pub extern "C" fn flux_vm_load_constraint(
-    vm: *mut c_void,
-    lo: c_int,
-    hi: c_int,
-) -> c_int {
+pub unsafe extern "C" fn flux_vm_load_constraint(vm: *mut c_void, lo: c_int, hi: c_int) -> c_int {
     if vm.is_null() {
         return -1;
     }
     let handle = unsafe { &mut *(vm as *mut FluxVmHandle) };
-    handle.vm.load_constraints(vec![Constraint::new(lo, hi, "ffi")]);
+    handle
+        .vm
+        .load_constraints(vec![Constraint::new(lo, hi, "ffi")]);
     0
 }
 
 /// Push a single i32 value onto the VM stack.
 ///
 /// Used to pre-load room latent values before calling run().
+/// # Safety
+///
+/// `vm` must be a valid handle from `flux_vm_new`.
 #[no_mangle]
-pub extern "C" fn flux_vm_push_value(vm: *mut c_void, value: c_int) -> c_int {
+pub unsafe extern "C" fn flux_vm_push_value(vm: *mut c_void, value: c_int) -> c_int {
     if vm.is_null() {
         return -1;
     }
@@ -242,8 +263,11 @@ pub extern "C" fn flux_vm_push_value(vm: *mut c_void, value: c_int) -> c_int {
 ///   0  — program halted with pass=false (constraint violation)
 ///  -1  — null pointer
 ///  -2  — VM execution error (cycle limit, invalid opcode, etc.)
+/// # Safety
+///
+/// `vm` must be a valid handle from `flux_vm_new`.
 #[no_mangle]
-pub extern "C" fn flux_vm_run(vm: *mut c_void) -> c_int {
+pub unsafe extern "C" fn flux_vm_run(vm: *mut c_void) -> c_int {
     if vm.is_null() {
         return -1;
     }
@@ -264,8 +288,12 @@ pub extern "C" fn flux_vm_run(vm: *mut c_void) -> c_int {
 ///
 /// Writes cycle count and pass flag to out-pointers.
 /// Returns 0 on success, -1 on null.
+/// # Safety
+///
+/// `vm` must be a valid handle from `flux_vm_new`; `out_cycles` and `out_pass`
+/// must be valid writable pointers (null pointers are rejected with -1).
 #[no_mangle]
-pub extern "C" fn flux_vm_get_result(
+pub unsafe extern "C" fn flux_vm_get_result(
     vm: *mut c_void,
     out_cycles: *mut c_ulonglong,
     out_pass: *mut c_int,
@@ -286,8 +314,12 @@ pub extern "C" fn flux_vm_get_result(
 ///
 /// Writes up to 32 bytes of the SHA-256 root hash into out_buf.
 /// Returns number of bytes written (32), or -1 on null / no certificate.
+/// # Safety
+///
+/// `vm` must be a valid handle from `flux_vm_new`; `out_buf` must point to at
+/// least `buf_len` writable bytes with `buf_len >= 32`.
 #[no_mangle]
-pub extern "C" fn flux_vm_get_proof(
+pub unsafe extern "C" fn flux_vm_get_proof(
     vm: *mut c_void,
     out_buf: *mut c_uchar,
     buf_len: c_uint,
@@ -308,8 +340,11 @@ pub extern "C" fn flux_vm_get_proof(
 }
 
 /// Get the number of provenance log entries.
+/// # Safety
+///
+/// `vm` must be a valid handle from `flux_vm_new`.
 #[no_mangle]
-pub extern "C" fn flux_vm_get_provenance_len(vm: *mut c_void) -> c_int {
+pub unsafe extern "C" fn flux_vm_get_provenance_len(vm: *mut c_void) -> c_int {
     if vm.is_null() {
         return -1;
     }
@@ -318,8 +353,11 @@ pub extern "C" fn flux_vm_get_provenance_len(vm: *mut c_void) -> c_int {
 }
 
 /// Reset the VM to initial state (clear stack, registers, bytecode, etc.).
+/// # Safety
+///
+/// `vm` must be a valid handle from `flux_vm_new`.
 #[no_mangle]
-pub extern "C" fn flux_vm_reset(vm: *mut c_void) -> c_int {
+pub unsafe extern "C" fn flux_vm_reset(vm: *mut c_void) -> c_int {
     if vm.is_null() {
         return -1;
     }
@@ -340,28 +378,30 @@ mod vm_ffi_tests {
         assert!(!vm.is_null());
 
         // Load a simple program: Push 42, Halt
-        let bc = vec![0x01, 42, 0, 0, 0, 0x29]; // Push 42, Halt
-        let ret = flux_vm_load_bytecode(vm, bc.as_ptr(), bc.len() as c_uint);
+        let bc = [0x01, 42, 0, 0, 0, 0x29]; // Push 42, Halt
+        let ret = unsafe { flux_vm_load_bytecode(vm, bc.as_ptr(), bc.len() as c_uint) };
         assert_eq!(ret, 0);
 
-        let run_ret = flux_vm_run(vm);
+        let run_ret = unsafe { flux_vm_run(vm) };
         assert_eq!(run_ret, 1); // pass=true
 
         let mut cycles: c_ulonglong = 0;
         let mut pass: c_int = 0;
-        let ret = flux_vm_get_result(vm, &mut cycles, &mut pass);
+        let ret = unsafe { flux_vm_get_result(vm, &mut cycles, &mut pass) };
         assert_eq!(ret, 0);
         assert_eq!(pass, 1);
         assert!(cycles > 0);
 
-        flux_vm_reset(vm);
-        flux_vm_free(vm);
+        unsafe {
+            flux_vm_reset(vm);
+            flux_vm_free(vm);
+        }
     }
 
     #[test]
     fn vm_null_safety() {
-        assert!(flux_vm_new().is_null() == false);
-        assert_eq!(flux_vm_run(std::ptr::null_mut()), -1);
-        assert_eq!(flux_vm_reset(std::ptr::null_mut()), -1);
+        assert!(!flux_vm_new().is_null());
+        assert_eq!(unsafe { flux_vm_run(std::ptr::null_mut()) }, -1);
+        assert_eq!(unsafe { flux_vm_reset(std::ptr::null_mut()) }, -1);
     }
 }

@@ -1,5 +1,5 @@
-use flux_vm_v3::vector::VectorUnit;
 use flux_vm_v3::error::FluxError;
+use flux_vm_v3::vector::VectorUnit;
 
 #[test]
 fn test_vector_load_store() {

@@ -1,14 +1,14 @@
-/// FLUX JIT Compiler — bytecode → native constraint checker
-///
-/// The VM should NOT interpret bytecode at runtime. This JIT extracts constraint
-/// definitions from FLUX-C bytecode and generates a zero-overhead native checker
-/// that matches the C hot path (654M checks/sec).
-///
-/// Architecture:
-///   bytecode → extract lo/hi pairs → Rust closure (or x86 machine code)
-///
-/// The generated `check()` is a tight loop of comparisons with bitmask construction,
-/// identical to `flux_check_exact()` in the C implementation.
+//! FLUX JIT Compiler — bytecode → native constraint checker
+//!
+//! The VM should NOT interpret bytecode at runtime. This JIT extracts constraint
+//! definitions from FLUX-C bytecode and generates a zero-overhead native checker
+//! that matches the C hot path (654M checks/sec).
+//!
+//! Architecture:
+//!   bytecode → extract lo/hi pairs → Rust closure (or x86 machine code)
+//!
+//! The generated `check()` is a tight loop of comparisons with bitmask construction,
+//! identical to `flux_check_exact()` in the C implementation.
 
 use crate::opcode::OpCode;
 
@@ -136,7 +136,11 @@ pub fn all_presets() -> Vec<Preset> {
         (
             "robotics_ros",
             vec![
-                (-std::f64::consts::PI, std::f64::consts::PI, "joint_angle_rad"),
+                (
+                    -std::f64::consts::PI,
+                    std::f64::consts::PI,
+                    "joint_angle_rad",
+                ),
                 (-10.0, 10.0, "angular_vel_rads"),
                 (-5.0, 5.0, "linear_vel_ms"),
                 (0.0, 100.0, "torque_pct"),
@@ -233,9 +237,10 @@ fn extract_constraints(bytecode: &[u8]) -> JitResult<Vec<(f64, f64)>> {
 
     // Strategy 1: Look for our constraint block marker (0xFF 0xCA 0xFE)
     if let Some(pos) = find_constraint_block(bytecode) {
-        let n = *bytecode.get(pos + 3).ok_or_else(|| {
-            JitError::InvalidBytecode("truncated constraint block count".into())
-        })? as usize;
+        let n = *bytecode
+            .get(pos + 3)
+            .ok_or_else(|| JitError::InvalidBytecode("truncated constraint block count".into()))?
+            as usize;
 
         if n > MAX_JIT_CONSTRAINTS {
             return Err(JitError::TooManyConstraints(n));
@@ -249,18 +254,10 @@ fn extract_constraints(bytecode: &[u8]) -> JitResult<Vec<(f64, f64)>> {
                     bytecode.len()
                 )));
             }
-            let lo = f64::from_le_bytes(
-                bytecode[offset..offset + 8].try_into().unwrap(),
-            );
-            let hi = f64::from_le_bytes(
-                bytecode[offset + 8..offset + 16].try_into().unwrap(),
-            );
+            let lo = f64::from_le_bytes(bytecode[offset..offset + 8].try_into().unwrap());
+            let hi = f64::from_le_bytes(bytecode[offset + 8..offset + 16].try_into().unwrap());
             if lo > hi {
-                return Err(JitError::InvalidRange {
-                    index: i,
-                    lo,
-                    hi,
-                });
+                return Err(JitError::InvalidRange { index: i, lo, hi });
             }
             lo_hi.push((lo, hi));
             offset += 16;
@@ -299,12 +296,8 @@ fn find_constraint_block(bytecode: &[u8]) -> Option<usize> {
     if bytecode.len() < 4 {
         return None;
     }
-    for i in 0..bytecode.len() - 3 {
-        if bytecode[i] == 0xFF && bytecode[i + 1] == 0xCA && bytecode[i + 2] == 0xFE {
-            return Some(i);
-        }
-    }
-    None
+    (0..bytecode.len() - 3)
+        .find(|&i| bytecode[i] == 0xFF && bytecode[i + 1] == 0xCA && bytecode[i + 2] == 0xFE)
 }
 
 // ── The JIT checker ──
@@ -361,7 +354,12 @@ impl JitChecker {
         // Generate native x86_64 code
         let native_code = crate::jit_x86::generate_flux_check_native(&lo, &hi).ok();
 
-        Ok(Self { lo, hi, n, native_code })
+        Ok(Self {
+            lo,
+            hi,
+            n,
+            native_code,
+        })
     }
 
     /// Build from a preset by name
@@ -395,7 +393,11 @@ impl JitChecker {
     fn check_rust(&self, value: f64) -> u8 {
         // NaN violates all constraints
         if value.is_nan() {
-            return if self.n >= 8 { 0xFF } else { (1u8 << self.n) - 1 };
+            return if self.n >= 8 {
+                0xFF
+            } else {
+                (1u8 << self.n) - 1
+            };
         }
 
         let mut mask: u8 = 0;
@@ -416,10 +418,9 @@ impl JitChecker {
 
         // Process in chunks for better cache behavior
         const CHUNK: usize = 64;
-        let chunks = values.chunks_exact(CHUNK);
-        let remainder = values.len() % CHUNK;
+        let (chunks, remainder) = values.as_chunks::<CHUNK>();
 
-        for (chunk_idx, chunk) in chunks.enumerate() {
+        for (chunk_idx, chunk) in chunks.iter().enumerate() {
             let base = chunk_idx * CHUNK;
             for (i, &value) in chunk.iter().enumerate() {
                 masks[base + i] = self.check(value);
@@ -427,9 +428,9 @@ impl JitChecker {
         }
 
         // Handle remainder
-        let full_chunks = values.len() - remainder;
-        for i in 0..remainder {
-            masks[full_chunks + i] = self.check(values[full_chunks + i]);
+        let full_chunks = values.len() - remainder.len();
+        for (i, &value) in remainder.iter().enumerate() {
+            masks[full_chunks + i] = self.check(value);
         }
 
         masks
@@ -573,12 +574,7 @@ mod tests {
 
     #[test]
     fn test_multi_constraint() {
-        let jit = JitChecker::from_pairs(&[
-            (0.0, 100.0),
-            (50.0, 150.0),
-            (0.0, 50.0),
-        ])
-        .unwrap();
+        let jit = JitChecker::from_pairs(&[(0.0, 100.0), (50.0, 150.0), (0.0, 50.0)]).unwrap();
 
         // value 75: in [0,100] ✓, in [50,150] ✓, NOT in [0,50] → bit 2
         assert_eq!(jit.check(75.0), 0b100);
@@ -592,22 +588,19 @@ mod tests {
 
     #[test]
     fn test_bytecode_roundtrip() {
-        let constraints = vec![
-            (0.0, 8000.0, "engine_rpm"),
-            (0.0, 300.0, "speed"),
-        ];
+        let constraints = vec![(0.0, 8000.0, "engine_rpm"), (0.0, 300.0, "speed")];
         let bc = encode_constraints(&constraints);
         let jit = JitChecker::from_bytecode(&bc).unwrap();
         assert_eq!(jit.n_constraints(), 2);
-        assert_eq!(jit.check(4000.0), 0b10);  // in engine_rpm, NOT in speed
-        assert_eq!(jit.check(9000.0), 0b11);  // violates both
-        assert_eq!(jit.check(200.0), 0);       // in both
-        assert_eq!(jit.check(350.0), 0b10);    // in engine_rpm, NOT in speed
+        assert_eq!(jit.check(4000.0), 0b10); // in engine_rpm, NOT in speed
+        assert_eq!(jit.check(9000.0), 0b11); // violates both
+        assert_eq!(jit.check(200.0), 0); // in both
+        assert_eq!(jit.check(350.0), 0b10); // in engine_rpm, NOT in speed
     }
 
     #[test]
     fn test_classify_severity() {
-        assert_eq!(classify_severity(0), Severity::Pass);   // 0 bits
+        assert_eq!(classify_severity(0), Severity::Pass); // 0 bits
         assert_eq!(classify_severity(1), Severity::Caution); // 1 bit
         assert_eq!(classify_severity(2), Severity::Caution); // 1 bit (0b10)
         assert_eq!(classify_severity(3), Severity::Warning); // 2 bits (0b11)

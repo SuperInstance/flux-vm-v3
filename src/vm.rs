@@ -1,13 +1,13 @@
+use crate::check::{aviation_preset, Constraint};
+use crate::effects::EffectHandler;
 /// VM core — stack machine, execution loop
 use crate::error::{FluxError, FluxResult};
-use crate::opcode::OpCode;
 use crate::memory::{BoundedMemory, STACK_LIMIT};
-use crate::vector::VectorUnit;
+use crate::opcode::OpCode;
 use crate::proof::{ProofCertificate, ProofContext};
 use crate::provenance::ProvenanceLog;
-use crate::effects::EffectHandler;
 use crate::streaming::StreamState;
-use crate::check::{Constraint, aviation_preset};
+use crate::vector::VectorUnit;
 
 pub const MAX_CYCLES: u64 = 4096;
 
@@ -202,7 +202,11 @@ impl FluxVM {
                 self.pop()?;
             }
             OpCode::Dup => {
-                let v = self.stack.last().copied().ok_or(FluxError::StackUnderflow)?;
+                let v = self
+                    .stack
+                    .last()
+                    .copied()
+                    .ok_or(FluxError::StackUnderflow)?;
                 self.push(v)?;
             }
             OpCode::Swap => {
@@ -545,10 +549,7 @@ impl FluxVM {
             }
 
             // ── Parallel (stubs — real parallel via ParallelBatch) ──
-            OpCode::ParDispatch
-            | OpCode::ParMerge
-            | OpCode::ParBarrier
-            | OpCode::ParReduce => {
+            OpCode::ParDispatch | OpCode::ParMerge | OpCode::ParBarrier | OpCode::ParReduce => {
                 // These are handled externally via ParallelBatch
                 // In-VM, they're identity ops
             }
