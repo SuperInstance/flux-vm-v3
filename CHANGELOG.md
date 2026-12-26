@@ -14,3 +14,4 @@ A run now passes only if it reached `HALT` and no check failed.
 - `JitChecker` rejects NaN bounds. An empty `ParallelBatch` does not report `all_pass`.
 - `flux_check_batch` is `unsafe`, refuses negative or empty sizes and NaN limits, and marks NaN values as violations.
 - New error variant `FluxError::Unfinished`.
+- `STREAM_BATCH` records each value it checks in the hash chain.

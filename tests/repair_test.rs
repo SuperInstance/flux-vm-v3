@@ -136,3 +136,27 @@ fn ffi_batch_rejects_bad_sizes_and_flags_nan() {
     assert_eq!(call(1, 2, &mut v), 0);
     assert_eq!(v[0], 1);
 }
+
+#[test]
+fn stream_checks_are_recorded_in_the_hash_chain() {
+    let root = |values: [i32; 2]| {
+        let code = prog(&[
+            &push(10),
+            &[0x37],
+            &push(values[0]),
+            &[0x38],
+            &push(values[1]),
+            &[0x38],
+            &push(100),
+            &push(0),
+            &[0x39, 0x29],
+        ]);
+        let mut vm = FluxVM::new();
+        vm.load_bytecode(&code);
+        assert!(vm.run().unwrap().pass);
+        let cert = vm.proof_certificate().expect("a certificate");
+        assert_eq!(cert.chain_length, 2);
+        cert.root_hash
+    };
+    assert_ne!(root([5, 6]), root([5, 7]));
+}

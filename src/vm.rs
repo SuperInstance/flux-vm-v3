@@ -605,6 +605,9 @@ impl FluxVM {
                 if total == 0 {
                     return Err(FluxError::StackUnderflow);
                 }
+                for &v in self.stream.pending() {
+                    self.proof_ctx.prove_range(v, lo, hi, v >= lo && v <= hi);
+                }
                 let pass_count = self.stream.check_range(lo, hi);
                 if pass_count != total {
                     self.result.pass = false;
