@@ -75,7 +75,7 @@ pub fn batch_check(
             proof_ctx,
             prov_log,
             handler,
-            start_cycle + i as u64,
+            start_cycle.saturating_add(i as u64),
         ) {
             passed += 1;
         } else {

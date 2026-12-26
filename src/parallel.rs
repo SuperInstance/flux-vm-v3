@@ -55,7 +55,7 @@ impl ParallelBatch {
             passed,
             failed: results.len() - passed,
             pass_rate: if results.is_empty() {
-                1.0
+                0.0
             } else {
                 passed as f64 / results.len() as f64
             },
@@ -94,6 +94,6 @@ pub struct ParallelResult {
 
 impl ParallelResult {
     pub fn all_pass(&self) -> bool {
-        self.failed == 0
+        self.total > 0 && self.failed == 0
     }
 }

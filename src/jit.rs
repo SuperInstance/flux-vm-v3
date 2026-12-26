@@ -256,36 +256,11 @@ fn extract_constraints(bytecode: &[u8]) -> JitResult<Vec<(f64, f64)>> {
             }
             let lo = f64::from_le_bytes(bytecode[offset..offset + 8].try_into().unwrap());
             let hi = f64::from_le_bytes(bytecode[offset + 8..offset + 16].try_into().unwrap());
-            if lo > hi {
+            if lo.is_nan() || hi.is_nan() || lo > hi {
                 return Err(JitError::InvalidRange { index: i, lo, hi });
             }
             lo_hi.push((lo, hi));
             offset += 16;
-        }
-    } else {
-        // Strategy 2: Look for RangeCheck opcodes and extract from constant pool
-        // Walk the bytecode for Push + f64 pairs before RangeCheck
-        let mut pc = 0;
-        while pc < bytecode.len() {
-            let op_byte = bytecode[pc];
-            if let Some(op) = OpCode::from_u8(op_byte) {
-                match op {
-                    OpCode::Push | OpCode::LoadConst => {
-                        pc += 1 + op.imm_bytes();
-                    }
-                    OpCode::RangeCheck => {
-                        // We need constraints — but without the block marker,
-                        // we can't extract them from pure bytecode alone.
-                        // This is a fallback: return empty and let caller provide them.
-                        pc += 1;
-                    }
-                    _ => {
-                        pc += 1 + op.imm_bytes();
-                    }
-                }
-            } else {
-                pc += 1;
-            }
         }
     }
 
@@ -340,7 +315,7 @@ impl JitChecker {
 
         // Validate ranges
         for (i, (l, h)) in pairs.iter().enumerate() {
-            if l > h {
+            if l.is_nan() || h.is_nan() || l > h {
                 return Err(JitError::InvalidRange {
                     index: i,
                     lo: *l,

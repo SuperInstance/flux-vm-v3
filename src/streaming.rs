@@ -65,6 +65,11 @@ impl StreamState {
     }
 
     /// Check the buffer against a range, returns pass count
+    /// Values pushed and not yet checked.
+    pub(crate) fn pending(&self) -> &[i32] {
+        &self.buffer
+    }
+
     pub fn check_range(&mut self, lo: i32, hi: i32) -> usize {
         let mut pass = 0;
         for &v in &self.buffer {
