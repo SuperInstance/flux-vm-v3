@@ -1,5 +1,5 @@
-use flux_vm_v3::streaming::StreamState;
 use flux_vm_v3::error::FluxError;
+use flux_vm_v3::streaming::StreamState;
 
 #[test]
 fn test_stream_open_close() {

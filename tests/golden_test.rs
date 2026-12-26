@@ -6,8 +6,16 @@ use flux_vm_v3::*;
 fn golden_push_add_halt() {
     let mut vm = FluxVM::new();
     let bc = [
-        OpCode::Push as u8, 60, 0, 0, 0,
-        OpCode::Push as u8, 40, 0, 0, 0,
+        OpCode::Push as u8,
+        60,
+        0,
+        0,
+        0,
+        OpCode::Push as u8,
+        40,
+        0,
+        0,
+        0,
         OpCode::Add as u8,
         OpCode::Halt as u8,
     ];
@@ -24,7 +32,11 @@ fn golden_range_check_aviation_altitude() {
     vm.load_constraints(vec![Constraint::new(0, 45000, "altitude")]);
     // 35,000 ft — within range
     let bc = [
-        OpCode::Push as u8, 0xD8, 0x88, 0x00, 0x00, // 35000 as i32 LE
+        OpCode::Push as u8,
+        0xD8,
+        0x88,
+        0x00,
+        0x00, // 35000 as i32 LE
         OpCode::RangeCheck as u8,
         OpCode::Halt as u8,
     ];
@@ -38,7 +50,11 @@ fn golden_range_check_out_of_bounds() {
     let mut vm = FluxVM::new();
     vm.load_constraints(vec![Constraint::new(0, 100, "test")]);
     let bc = [
-        OpCode::Push as u8, 0xFF, 0xFF, 0x00, 0x00, // 65535
+        OpCode::Push as u8,
+        0xFF,
+        0xFF,
+        0x00,
+        0x00, // 65535
         OpCode::RangeCheck as u8,
         OpCode::Halt as u8,
     ];
@@ -51,9 +67,17 @@ fn golden_range_check_out_of_bounds() {
 fn golden_provenance_trace() {
     let mut vm = FluxVM::new();
     let bc = [
-        OpCode::Push as u8, 1, 0, 0, 0,
+        OpCode::Push as u8,
+        1,
+        0,
+        0,
+        0,
         OpCode::SnapRecord as u8,
-        OpCode::Push as u8, 2, 0, 0, 0,
+        OpCode::Push as u8,
+        2,
+        0,
+        0,
+        0,
         OpCode::SnapRecord as u8,
         OpCode::SnapHash as u8,
         OpCode::Halt as u8,
@@ -77,12 +101,12 @@ fn golden_proof_determinism() {
     ctx.prove_value(42);
     ctx.prove_value(99);
     let h1 = ctx.root_hash().unwrap();
-    
+
     let mut ctx2 = ProofContext::new();
     ctx2.prove_value(42);
     ctx2.prove_value(99);
     let h2 = ctx2.root_hash().unwrap();
-    
+
     assert_eq!(h1, h2, "proof chains must be deterministic");
 }
 

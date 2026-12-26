@@ -1,6 +1,6 @@
-/// Proof certificate generation — SHA-256 hash chain
-use sha2::{Sha256, Digest};
 use crate::error::{FluxError, FluxResult};
+/// Proof certificate generation — SHA-256 hash chain
+use sha2::{Digest, Sha256};
 
 #[derive(Debug, Clone)]
 pub struct ProofContext {
@@ -57,8 +57,8 @@ impl ProofContext {
         hasher.update(b"FLUX-V3::vector");
         let prev = self.chain.last().copied().unwrap_or([0u8; 32]);
         hasher.update(prev);
-        hasher.update(&[mask]);
-        hasher.update(&[lo as u8, hi as u8]);
+        hasher.update([mask]);
+        hasher.update([lo as u8, hi as u8]);
         let hash: [u8; 32] = hasher.finalize().into();
         self.chain.push(hash);
         hash

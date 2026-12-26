@@ -69,7 +69,14 @@ pub fn batch_check(
     let mut passed = 0;
     let mut failed = 0;
     for (i, &v) in values.iter().enumerate() {
-        if check_value(v, constraint, proof_ctx, prov_log, handler, start_cycle + i as u64) {
+        if check_value(
+            v,
+            constraint,
+            proof_ctx,
+            prov_log,
+            handler,
+            start_cycle + i as u64,
+        ) {
             passed += 1;
         } else {
             failed += 1;
@@ -120,19 +127,19 @@ pub fn classify_mask(mask: u8) -> Severity {
 pub fn aviation_preset() -> Vec<Constraint> {
     vec![
         Constraint::new(0, 45000, "altitude"),      // feet
-        Constraint::new(0, 600, "airspeed"),          // knots
-        Constraint::new(-60, 60, "pitch"),            // degrees
-        Constraint::new(-180, 180, "roll"),           // degrees
-        Constraint::new(0, 5000, "vertical_speed"),   // ft/min
-        Constraint::new(0, 100, "throttle"),           // percent
+        Constraint::new(0, 600, "airspeed"),        // knots
+        Constraint::new(-60, 60, "pitch"),          // degrees
+        Constraint::new(-180, 180, "roll"),         // degrees
+        Constraint::new(0, 5000, "vertical_speed"), // ft/min
+        Constraint::new(0, 100, "throttle"),        // percent
     ]
 }
 
 /// Temperature monitoring preset
 pub fn temperature_preset() -> Vec<Constraint> {
     vec![
-        Constraint::new(-40, 85, "sensor_temp"),    // °C
-        Constraint::new(0, 100, "humidity"),         // percent
-        Constraint::new(0, 500, "pressure"),         // hPa
+        Constraint::new(-40, 85, "sensor_temp"), // °C
+        Constraint::new(0, 100, "humidity"),     // percent
+        Constraint::new(0, 500, "pressure"),     // hPa
     ]
 }

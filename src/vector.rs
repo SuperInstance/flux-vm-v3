@@ -38,8 +38,8 @@ impl VectorUnit {
     pub fn range_check(&self, reg: u8, lo: i8, hi: i8) -> FluxResult<u8> {
         let data = self.store(reg)?;
         let mut mask: u8 = 0;
-        for i in 0..VEC_WIDTH {
-            if data[i] >= lo && data[i] <= hi {
+        for (i, &lane) in data.iter().enumerate() {
+            if lane >= lo && lane <= hi {
                 mask |= 1 << i;
             }
         }

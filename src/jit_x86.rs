@@ -1,22 +1,22 @@
-/// FLUX JIT x86_64 — Native machine code generation
-///
-/// Generates actual x86_64 machine code that implements the constraint hot path.
-/// The generated function takes a `f64` in `xmm0` and returns a `u8` error mask in `al`.
-///
-/// This matches the C implementation's `flux_check_exact()` hot path exactly:
-/// - Compare value against each lo[i]/hi[i] using ucomisd
-/// - Build error mask with setb + shl + or
-/// - NaN always violates all constraints
-///
-/// # Safety
-///
-/// The generated code is raw x86_64 machine code placed in a Vec<u8>. Execution
-/// requires RWX memory or mmap with PROT_EXEC. Currently we execute from the
-/// Vec's heap allocation (which is RW- on most systems, not RWX).
-///
-/// For production use, this should use mmap with MAP_ANONYMOUS + PROT_WRITE + PROT_EXEC.
-/// The test suite validates correctness but may fall back to the Rust path on
-/// systems with strict W^X enforcement.
+//! FLUX JIT x86_64 — Native machine code generation
+//!
+//! Generates actual x86_64 machine code that implements the constraint hot path.
+//! The generated function takes a `f64` in `xmm0` and returns a `u8` error mask in `al`.
+//!
+//! This matches the C implementation's `flux_check_exact()` hot path exactly:
+//! - Compare value against each lo[i]/hi[i] using ucomisd
+//! - Build error mask with setb + shl + or
+//! - NaN always violates all constraints
+//!
+//! # Safety
+//!
+//! The generated code is raw x86_64 machine code placed in a Vec<u8>. Execution
+//! requires RWX memory or mmap with PROT_EXEC. Currently we execute from the
+//! Vec's heap allocation (which is RW- on most systems, not RWX).
+//!
+//! For production use, this should use mmap with MAP_ANONYMOUS + PROT_WRITE + PROT_EXEC.
+//! The test suite validates correctness but may fall back to the Rust path on
+//! systems with strict W^X enforcement.
 
 /// x86_64 instruction encoder for the FLUX constraint hot path.
 ///
@@ -95,7 +95,7 @@ pub fn generate_flux_check_native(lo: &[f64], hi: &[f64]) -> Result<Vec<u8>, Str
         emit_load_xmm1_f64(&mut code, lo[i]);
         // ucomisd xmm0, xmm1 (compare value with lo)
         code.extend_from_slice(&[0x66, 0x0f, 0x2e, 0xc1]); // ucomisd xmm0, xmm1
-        // setb cl (set to 1 if CF=1, i.e. value is Below lo)
+                                                           // setb cl (set to 1 if CF=1, i.e. value is Below lo)
         code.extend_from_slice(&[0x0f, 0x92, 0xc1]); // setb cl
         if i > 0 {
             code.extend_from_slice(&[0xc0, 0xe1, i as u8]); // shl cl, i
@@ -107,7 +107,7 @@ pub fn generate_flux_check_native(lo: &[f64], hi: &[f64]) -> Result<Vec<u8>, Str
         // ucomisd xmm1, xmm0 (compare hi with value)
         // If hi < value → CF=1 (Below)
         code.extend_from_slice(&[0x66, 0x0f, 0x2e, 0xc8]); // ucomisd xmm1, xmm0
-        // setb cl
+                                                           // setb cl
         code.extend_from_slice(&[0x0f, 0x92, 0xc1]); // setb cl
         if i > 0 {
             code.extend_from_slice(&[0xc0, 0xe1, i as u8]); // shl cl, i
@@ -218,7 +218,7 @@ mod tests {
         assert!(validate_code_size(&[0xc3], 1).is_err());
         // Reasonable
         let mut reasonable = vec![0x55, 0x48, 0x89, 0xe5]; // prologue
-        reasonable.extend(std::iter::repeat(0x90).take(100)); // nops
+        reasonable.extend(std::iter::repeat_n(0x90, 100)); // nops
         reasonable.push(0xc3); // ret
         assert!(validate_code_size(&reasonable, 1).is_ok());
     }
@@ -227,7 +227,10 @@ mod tests {
     #[cfg(target_arch = "x86_64")]
     fn test_preset_generation() {
         let presets = [
-            ("automotive", vec![(0.0, 8000.0), (0.0, 300.0), (-40.0, 150.0)]),
+            (
+                "automotive",
+                vec![(0.0, 8000.0), (0.0, 300.0), (-40.0, 150.0)],
+            ),
             ("aviation", vec![(-1000.0, 45000.0), (0.0, 600.0)]),
             ("medical", vec![(36.1, 37.8), (60.0, 100.0), (95.0, 100.0)]),
         ];
@@ -238,8 +241,10 @@ mod tests {
             let code = generate_flux_check_native(&lo, &hi);
             assert!(code.is_ok(), "preset {name} failed: {:?}", code.err());
             let code = code.unwrap();
-            assert!(validate_code_size(&code, pairs.len()).is_ok(),
-                "preset {name} code size validation failed");
+            assert!(
+                validate_code_size(&code, pairs.len()).is_ok(),
+                "preset {name} code size validation failed"
+            );
         }
     }
 }

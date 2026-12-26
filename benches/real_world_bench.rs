@@ -27,8 +27,16 @@ fn aviation_constraints() -> Vec<check::Constraint> {
 }
 
 fn nuclear_constraints() -> Vec<check::Constraint> {
-    let tags = ["neutron_flux", "coolant_temp", "pressure", "flow_rate",
-                "valve_pos", "steam_pressure", "containment_temp", "radiation"];
+    let tags = [
+        "neutron_flux",
+        "coolant_temp",
+        "pressure",
+        "flow_rate",
+        "valve_pos",
+        "steam_pressure",
+        "containment_temp",
+        "radiation",
+    ];
     let mut cs = Vec::new();
     for (i, tag) in tags.iter().enumerate() {
         cs.push(check::Constraint::new(0, (i as i32 + 1) * 1000, tag));
@@ -38,7 +46,7 @@ fn nuclear_constraints() -> Vec<check::Constraint> {
 
 fn grid_constraints() -> Vec<check::Constraint> {
     vec![
-        check::Constraint::new(95, 105, "voltage"),    // 0.95-1.05 × 100
+        check::Constraint::new(95, 105, "voltage"), // 0.95-1.05 × 100
         check::Constraint::new(4900, 5100, "frequency"), // 49-51 Hz × 100
         check::Constraint::new(0, 50000, "load"),
         check::Constraint::new(-95, 95, "phase"),
@@ -49,10 +57,12 @@ fn grid_constraints() -> Vec<check::Constraint> {
 
 fn bench_aviation_single(c: &mut Criterion) {
     let constraints = aviation_constraints();
-    let values: Vec<i32> = (0..8).map(|i| {
-        let c = &constraints[i];
-        (c.lo + c.hi) / 2
-    }).collect();
+    let values: Vec<i32> = (0..8)
+        .map(|i| {
+            let c = &constraints[i];
+            (c.lo + c.hi) / 2
+        })
+        .collect();
 
     c.bench_function("aviation_single_aircraft", |b| {
         b.iter(|| {
@@ -130,9 +140,7 @@ fn bench_parallel_batch(c: &mut Criterion) {
     }
 
     c.bench_function("parallel_100k_checks", |b| {
-        b.iter(|| {
-            black_box(batch.dispatch())
-        })
+        b.iter(|| black_box(batch.dispatch()))
     });
 }
 
@@ -141,14 +149,12 @@ fn bench_vm_constraint_check(c: &mut Criterion) {
     vm.load_constraints(aviation_preset());
 
     c.bench_function("vm_aviation_check", |b| {
-        b.iter(|| {
-            black_box(vm.benchmark(black_box(1000)))
-        })
+        b.iter(|| black_box(vm.benchmark(black_box(1000))))
     });
 }
 
 fn bench_icu_monitoring(c: &mut Criterion) {
-    let constraints = vec![
+    let constraints = [
         check::Constraint::new(40, 200, "hr"),
         check::Constraint::new(80, 100, "spo2"),
         check::Constraint::new(60, 180, "bp_sys"),

@@ -25,7 +25,9 @@ impl BoundedMemory {
     }
 
     pub fn write(&mut self, offset: usize, data: &[u8]) -> FluxResult<()> {
-        let end = offset.checked_add(data.len()).ok_or(FluxError::MemoryExceeded)?;
+        let end = offset
+            .checked_add(data.len())
+            .ok_or(FluxError::MemoryExceeded)?;
         if end > HEAP_SIZE {
             return Err(FluxError::MemoryExceeded);
         }

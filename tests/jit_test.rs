@@ -5,13 +5,9 @@
 /// 2. JIT check matches VM interpreter check for 100K random values
 /// 3. JIT is faster than interpreter (benchmark both)
 /// 4. JIT batch is faster than JIT single (measure SIMD benefit)
-
 use flux_vm_v3::jit::{
-    JitChecker, JitError, all_presets, encode_constraints,
-    classify_severity, Severity, mask_passed, MAX_JIT_CONSTRAINTS,
+    all_presets, classify_severity, encode_constraints, mask_passed, JitChecker, JitError, Severity,
 };
-use flux_vm_v3::check::{Constraint, aviation_preset, temperature_preset};
-use flux_vm_v3::vm::FluxVM;
 use flux_vm_v3::opcode::OpCode;
 
 // ── 1. JIT compiles bytecode from all 10 presets ──
@@ -21,11 +17,19 @@ fn test_jit_all_presets_from_bytecode() {
     for (name, constraints) in all_presets() {
         let bc = encode_constraints(&constraints);
         let jit = JitChecker::from_bytecode(&bc);
-        assert!(jit.is_ok(), "preset '{name}' failed to JIT compile from bytecode: {:?}", jit.err());
+        assert!(
+            jit.is_ok(),
+            "preset '{name}' failed to JIT compile from bytecode: {:?}",
+            jit.err()
+        );
         let jit = jit.unwrap();
-        assert_eq!(jit.n_constraints(), constraints.len(),
+        assert_eq!(
+            jit.n_constraints(),
+            constraints.len(),
             "preset '{name}': expected {} constraints, got {}",
-            constraints.len(), jit.n_constraints());
+            constraints.len(),
+            jit.n_constraints()
+        );
     }
 }
 
@@ -33,16 +37,26 @@ fn test_jit_all_presets_from_bytecode() {
 fn test_jit_all_presets_direct() {
     for (name, constraints) in all_presets() {
         let jit = JitChecker::from_preset(name);
-        assert!(jit.is_ok(), "preset '{name}' direct construction failed: {:?}", jit.err());
+        assert!(
+            jit.is_ok(),
+            "preset '{name}' direct construction failed: {:?}",
+            jit.err()
+        );
         let jit = jit.unwrap();
         assert_eq!(jit.n_constraints(), constraints.len());
 
         // Verify bounds are correctly loaded
         for (i, (lo, hi, _tag)) in constraints.iter().enumerate() {
-            assert!((jit.lo()[i] - lo).abs() < f64::EPSILON,
-                "preset '{name}' lo[{i}]: expected {lo}, got {}", jit.lo()[i]);
-            assert!((jit.hi()[i] - hi).abs() < f64::EPSILON,
-                "preset '{name}' hi[{i}]: expected {hi}, got {}", jit.hi()[i]);
+            assert!(
+                (jit.lo()[i] - lo).abs() < f64::EPSILON,
+                "preset '{name}' lo[{i}]: expected {lo}, got {}",
+                jit.lo()[i]
+            );
+            assert!(
+                (jit.hi()[i] - hi).abs() < f64::EPSILON,
+                "preset '{name}' hi[{i}]: expected {hi}, got {}",
+                jit.hi()[i]
+            );
         }
     }
 }
@@ -105,27 +119,32 @@ fn test_jit_matches_reference_100k() {
                 }
             }
         }
-        assert_eq!(mismatches, 0,
-            "preset '{name}': {mismatches} mismatches out of {n} values");
+        assert_eq!(
+            mismatches, 0,
+            "preset '{name}': {mismatches} mismatches out of {n} values"
+        );
     }
 }
 
 #[test]
 fn test_jit_special_values() {
-    let jit = JitChecker::from_pairs(&[
-        (0.0, 100.0),
-        (50.0, 150.0),
-        (-100.0, 100.0),
-    ]).unwrap();
+    let jit = JitChecker::from_pairs(&[(0.0, 100.0), (50.0, 150.0), (-100.0, 100.0)]).unwrap();
 
     let special_values = [
-        0.0, -0.0,
-        f64::NAN, f64::NAN,
-        f64::INFINITY, f64::NEG_INFINITY,
-        f64::MIN, f64::MAX,
+        0.0,
+        -0.0,
+        f64::NAN,
+        f64::NAN,
+        f64::INFINITY,
+        f64::NEG_INFINITY,
+        f64::MIN,
+        f64::MAX,
         f64::MIN_POSITIVE,
         f64::EPSILON,
-        50.0, 100.0, 150.0, -100.0,
+        50.0,
+        100.0,
+        150.0,
+        -100.0,
         49.99999999999999,
         100.00000000000001,
     ];
@@ -136,8 +155,10 @@ fn test_jit_special_values() {
     for &value in &special_values {
         let jit_mask = jit.check(value);
         let ref_mask = reference_check(&lo, &hi, value);
-        assert_eq!(jit_mask, ref_mask,
-            "special value {value}: jit={jit_mask:08b} ref={ref_mask:08b}");
+        assert_eq!(
+            jit_mask, ref_mask,
+            "special value {value}: jit={jit_mask:08b} ref={ref_mask:08b}"
+        );
     }
 }
 
@@ -189,7 +210,11 @@ fn test_jit_faster_than_interpreter() {
 
     let jit_total_rate = jit_rate * constraints.len() as f64;
 
-    println!("JIT:    {:.1}M checks/sec ({:.1}M values/sec)", jit_total_rate / 1e6, jit_rate / 1e6);
+    println!(
+        "JIT:    {:.1}M checks/sec ({:.1}M values/sec)",
+        jit_total_rate / 1e6,
+        jit_rate / 1e6
+    );
     println!("Interp: {:.1}M checks/sec", interp_rate / 1e6);
     println!("Speedup: {:.2}x", jit_total_rate / interp_rate);
 
@@ -220,17 +245,14 @@ fn test_batch_performance() {
 
 #[test]
 fn test_boundary_values_exhaustive() {
-    let jit = JitChecker::from_pairs(&[
-        (-1000.0, 45000.0),
-        (0.0, 600.0),
-    ]).unwrap();
+    let jit = JitChecker::from_pairs(&[(-1000.0, 45000.0), (0.0, 600.0)]).unwrap();
 
     // Test exact boundary values — remember constraint 2 is [0.0, 600.0]
     let boundary_tests = [
-        (-1000.0, 0b10),  // exact lo of c1, but below c2 lo (0.0)
-        (45000.0, 0b10),  // exact hi of c1, but above c2 hi (600.0)
-        (0.0, 0b00),      // exact lo of c2, within c1
-        (600.0, 0b00),    // exact hi of c2, within c1
+        (-1000.0, 0b10),   // exact lo of c1, but below c2 lo (0.0)
+        (45000.0, 0b10),   // exact hi of c1, but above c2 hi (600.0)
+        (0.0, 0b00),       // exact lo of c2, within c1
+        (600.0, 0b00),     // exact hi of c2, within c1
         (-1000.001, 0b11), // just below c1 lo AND below c2 lo
         (45000.001, 0b11), // just above c1 hi AND above c2 hi
         (-0.001, 0b10),    // just below c2 lo, within c1
@@ -241,15 +263,20 @@ fn test_boundary_values_exhaustive() {
 
     for (value, expected) in boundary_tests {
         let mask = jit.check(value);
-        assert_eq!(mask, expected,
-            "boundary test value={value}: expected {expected:08b}, got {mask:08b}");
+        assert_eq!(
+            mask, expected,
+            "boundary test value={value}: expected {expected:08b}, got {mask:08b}"
+        );
     }
 }
 
 #[test]
 fn test_empty_bytecode_fails() {
     let result = JitChecker::from_bytecode(&[]);
-    assert!(matches!(result, Err(JitError::NoConstraints) | Err(JitError::InvalidBytecode(_))));
+    assert!(matches!(
+        result,
+        Err(JitError::NoConstraints) | Err(JitError::InvalidBytecode(_))
+    ));
 }
 
 #[test]
@@ -265,11 +292,11 @@ fn test_severity_classification() {
     assert_eq!(classify_severity(0), Severity::Pass);
     assert_eq!(classify_severity(1), Severity::Caution);
     assert_eq!(classify_severity(2), Severity::Caution);
-    assert_eq!(classify_severity(3), Severity::Warning);  // 2 bits set
-    assert_eq!(classify_severity(4), Severity::Caution);  // 1 bit set (0b100)
-    assert_eq!(classify_severity(5), Severity::Warning);  // 2 bits (0b101)
-    assert_eq!(classify_severity(6), Severity::Warning);  // 2 bits (0b110)
-    assert_eq!(classify_severity(7), Severity::Warning);  // 3 bits (0b111)
+    assert_eq!(classify_severity(3), Severity::Warning); // 2 bits set
+    assert_eq!(classify_severity(4), Severity::Caution); // 1 bit set (0b100)
+    assert_eq!(classify_severity(5), Severity::Warning); // 2 bits (0b101)
+    assert_eq!(classify_severity(6), Severity::Warning); // 2 bits (0b110)
+    assert_eq!(classify_severity(7), Severity::Warning); // 3 bits (0b111)
     assert_eq!(classify_severity(0b1111), Severity::Critical); // 4 bits
     assert_eq!(classify_severity(0b11111), Severity::Critical); // 5 bits
     assert_eq!(classify_severity(0b111111), Severity::Critical); // 6 bits
@@ -331,13 +358,18 @@ fn test_aviation_preset_correctness() {
 
     // Multiple violations at once
     let mask = jit.check(-2000.0); // below altitude, below speed, heading violation...
-    assert!(mask.count_ones() >= 2, "expected multiple violations for extreme value, got mask {mask:08b}");
+    assert!(
+        mask.count_ones() >= 2,
+        "expected multiple violations for extreme value, got mask {mask:08b}"
+    );
 }
 
 #[test]
 fn test_max_constraints() {
     // Exactly 8 constraints (the maximum) should work
-    let pairs: Vec<(f64, f64)> = (0..8).map(|i| (i as f64 * 10.0, i as f64 * 10.0 + 5.0)).collect();
+    let pairs: Vec<(f64, f64)> = (0..8)
+        .map(|i| (i as f64 * 10.0, i as f64 * 10.0 + 5.0))
+        .collect();
     let jit = JitChecker::from_pairs(&pairs).unwrap();
     assert_eq!(jit.n_constraints(), 8);
 
