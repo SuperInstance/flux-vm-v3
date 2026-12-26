@@ -40,9 +40,22 @@ pub unsafe extern "C" fn flux_check_batch(
         return -1;
     }
 
-    let n = n_rooms as usize;
-    let d = latent_dim as usize;
-    let lats = unsafe { slice::from_raw_parts(latents, n * d) };
+    let (Ok(n), Ok(d)) = (usize::try_from(n_rooms), usize::try_from(latent_dim)) else {
+        return -1;
+    };
+    // a room without values, or a limit that is not a number, checks nothing
+    let limits = [min_bound, max_bound, max_l2, max_var];
+    if d == 0 || limits.iter().any(|x| x.is_nan()) {
+        return -1;
+    }
+    let Some(total) = n
+        .checked_mul(d)
+        .filter(|t| *t <= isize::MAX as usize / std::mem::size_of::<f32>())
+    else {
+        return -1;
+    };
+
+    let lats = unsafe { slice::from_raw_parts(latents, total) };
     let vio = unsafe { slice::from_raw_parts_mut(violations, n) };
 
     for i in 0..n {
@@ -51,7 +64,7 @@ pub unsafe extern "C" fn flux_check_batch(
 
         // 1. Bounds check
         for &val in room {
-            if val < min_bound || val > max_bound {
+            if val.is_nan() || val < min_bound || val > max_bound {
                 violated = true;
                 break;
             }
@@ -60,7 +73,7 @@ pub unsafe extern "C" fn flux_check_batch(
         // 2. L2 norm check (only if not already violated)
         if !violated {
             let l2 = room.iter().map(|v| v * v).sum::<f32>().sqrt();
-            if l2 > max_l2 {
+            if l2.is_nan() || l2 > max_l2 {
                 violated = true;
             }
         }
@@ -69,7 +82,7 @@ pub unsafe extern "C" fn flux_check_batch(
         if !violated && d > 1 {
             let mean = room.iter().sum::<f32>() / d as f32;
             let var = room.iter().map(|v| (v - mean).powi(2)).sum::<f32>() / d as f32;
-            if var > max_var {
+            if var.is_nan() || var > max_var {
                 violated = true;
             }
         }

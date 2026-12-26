@@ -1,8 +1,11 @@
 [package]
 license = "MIT"
 name = "flux-vm-v3"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2021"
+description = "Stack VM for range-constraint checking with a SHA-256 hash chain"
+repository = "https://github.com/SuperInstance/flux-vm-v3"
+exclude = ["FLUX-VM-V3-AUDIT.md", ".github/"]
 
 [lib]
 name = "flux_vm_v3"

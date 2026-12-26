@@ -52,6 +52,8 @@ pub struct FluxVM {
     stream: StreamState,
     checkpoints: Vec<Checkpoint>,
     call_stack: Vec<usize>,
+    /// Set when `push_value` was given more values than the stack holds.
+    overfull: bool,
 }
 
 impl Default for FluxVM {
@@ -79,6 +81,7 @@ impl FluxVM {
             stream: StreamState::new(),
             checkpoints: Vec::new(),
             call_stack: Vec::new(),
+            overfull: false,
         }
     }
 
@@ -101,8 +104,12 @@ impl FluxVM {
         self.max_cycles = max;
     }
 
+    /// Put a value on the stack before a run. More than `STACK_LIMIT` values
+    /// make the next `run` fail with `StackOverflow`.
     pub fn push_value(&mut self, v: i32) {
-        self.stack.push(v);
+        if self.push(v).is_err() {
+            self.overfull = true;
+        }
     }
 
     // ── Stack helpers ──
@@ -121,32 +128,31 @@ impl FluxVM {
         Ok(())
     }
 
-    #[inline]
-    fn read_i32(&self, offset: usize) -> i32 {
-        if offset + 4 <= self.bytecode.len() {
-            i32::from_le_bytes([
-                self.bytecode[offset],
-                self.bytecode[offset + 1],
-                self.bytecode[offset + 2],
-                self.bytecode[offset + 3],
-            ])
-        } else {
-            0
-        }
+    /// The next `N` immediate bytes; a program that ends inside them is an error.
+    fn imm<const N: usize>(&mut self) -> FluxResult<[u8; N]> {
+        let bytes = self
+            .bytecode
+            .get(self.pc..self.pc + N)
+            .and_then(|b| <[u8; N]>::try_from(b).ok())
+            .ok_or(FluxError::Unfinished)?;
+        self.pc += N;
+        Ok(bytes)
     }
 
-    #[inline]
-    fn read_u8(&self, offset: usize) -> u8 {
-        self.bytecode.get(offset).copied().unwrap_or(0)
+    /// Pop a value that has to fit in a narrower type; it is never cut off.
+    fn pop_as<T: TryFrom<i32>>(&mut self) -> FluxResult<T> {
+        T::try_from(self.pop()?).map_err(|_| FluxError::Overflow)
     }
 
-    #[inline]
-    fn read_u16(&self, offset: usize) -> u16 {
-        if offset + 2 <= self.bytecode.len() {
-            u16::from_le_bytes([self.bytecode[offset], self.bytecode[offset + 1]])
-        } else {
-            0
+    /// True if `v` satisfies every loaded constraint. Each one is recorded.
+    fn check_all(&mut self, v: i32) -> bool {
+        let mut pass = true;
+        for c in &self.constraints {
+            let ok = c.check(v);
+            self.proof_ctx.prove_range(v, c.lo, c.hi, ok);
+            pass &= ok;
         }
+        pass
     }
 
     fn tick(&mut self) -> FluxResult<()> {
@@ -159,17 +165,35 @@ impl FluxVM {
 
     // ── Execution ──
 
+    /// Run the loaded program.
+    ///
+    /// The stack and registers are kept from before; everything else that
+    /// belongs to one run (result, proof chain, events, stream, call and
+    /// checkpoint stacks) starts empty. `pass` is true only if the program
+    /// reached `HALT` and no check failed. A program that stops anywhere else
+    /// is an error.
     pub fn run(&mut self) -> FluxResult<VmResult> {
         self.cycle_count = 0;
         self.pc = 0;
         self.result = VmResult::default();
+        self.call_stack.clear();
+        self.checkpoints.clear();
+        self.proof_ctx.reset();
+        self.handler.reset();
+        self.stream.reset();
+        let outcome = self.run_inner();
+        self.result.cycles = self.cycle_count;
+        if outcome.is_err() {
+            self.result.pass = false;
+        }
+        outcome.map(|()| self.result.clone())
+    }
 
+    fn run_inner(&mut self) -> FluxResult<()> {
+        if self.overfull {
+            return Err(FluxError::StackOverflow);
+        }
         while self.pc < self.bytecode.len() {
-            if self.handler.is_halted() {
-                self.result.pass = false;
-                break;
-            }
-
             self.tick()?;
 
             let op_byte = self.bytecode[self.pc];
@@ -178,24 +202,27 @@ impl FluxVM {
 
             self.execute(op)?;
 
-            if self.result.pass && matches!(op, OpCode::Halt) {
-                break;
+            if self.handler.is_halted() {
+                self.result.pass = false;
             }
             if !self.result.pass {
-                break;
+                return Ok(());
+            }
+            if op == OpCode::Halt {
+                if self.stream.is_open() && self.stream.buffer_len() > 0 {
+                    return Err(FluxError::Unfinished);
+                }
+                return Ok(());
             }
         }
-
-        self.result.cycles = self.cycle_count;
-        Ok(self.result.clone())
+        Err(FluxError::Unfinished)
     }
 
     fn execute(&mut self, op: OpCode) -> FluxResult<()> {
         match op {
             // ── Stack ops ──
             OpCode::Push => {
-                let val = self.read_i32(self.pc);
-                self.pc += 4;
+                let val = i32::from_le_bytes(self.imm()?);
                 self.push(val)?;
             }
             OpCode::Pop => {
@@ -228,8 +255,7 @@ impl FluxVM {
                 self.pop()?;
             }
             OpCode::LoadConst => {
-                let val = self.read_i32(self.pc);
-                self.pc += 4;
+                let val = i32::from_le_bytes(self.imm()?);
                 self.stack.clear();
                 self.push(val)?;
             }
@@ -239,17 +265,17 @@ impl FluxVM {
             OpCode::Add => {
                 let b = self.pop()?;
                 let a = self.pop()?;
-                self.push(a.wrapping_add(b))?;
+                self.push(a.checked_add(b).ok_or(FluxError::Overflow)?)?;
             }
             OpCode::Sub => {
                 let b = self.pop()?;
                 let a = self.pop()?;
-                self.push(a.wrapping_sub(b))?;
+                self.push(a.checked_sub(b).ok_or(FluxError::Overflow)?)?;
             }
             OpCode::Mul => {
                 let b = self.pop()?;
                 let a = self.pop()?;
-                self.push(a.wrapping_mul(b))?;
+                self.push(a.checked_mul(b).ok_or(FluxError::Overflow)?)?;
             }
             OpCode::Div => {
                 let b = self.pop()?;
@@ -266,8 +292,10 @@ impl FluxVM {
                 let hi = self.pop()?;
                 let lo = self.pop()?;
                 let v = self.pop()?;
-                let clamped = v.max(lo).min(hi);
-                self.push(clamped)?;
+                if lo > hi {
+                    return Err(FluxError::Overflow);
+                }
+                self.push(v.clamp(lo, hi))?;
             }
             OpCode::Min => {
                 let b = self.pop()?;
@@ -289,16 +317,14 @@ impl FluxVM {
 
             // ── Register ──
             OpCode::LoadReg => {
-                let reg = self.read_u8(self.pc) as usize;
-                self.pc += 1;
+                let reg = self.imm::<1>()?[0] as usize;
                 if reg >= 8 {
                     return Err(FluxError::InvalidRegister(reg as u8));
                 }
                 self.push(self.registers[reg])?;
             }
             OpCode::StoreReg => {
-                let reg = self.read_u8(self.pc) as usize;
-                self.pc += 1;
+                let reg = self.imm::<1>()?[0] as usize;
                 let v = self.pop()?;
                 if reg >= 8 {
                     return Err(FluxError::InvalidRegister(reg as u8));
@@ -306,8 +332,7 @@ impl FluxVM {
                 self.registers[reg] = v;
             }
             OpCode::LoadRegVec => {
-                let reg = self.read_u8(self.pc) as usize;
-                self.pc += 1;
+                let reg = self.imm::<1>()?[0] as usize;
                 if reg >= 4 {
                     return Err(FluxError::InvalidRegister(reg as u8));
                 }
@@ -317,14 +342,13 @@ impl FluxVM {
                 }
             }
             OpCode::StoreRegVec => {
-                let reg = self.read_u8(self.pc) as usize;
-                self.pc += 1;
+                let reg = self.imm::<1>()?[0] as usize;
                 if reg >= 4 {
                     return Err(FluxError::InvalidRegister(reg as u8));
                 }
                 let mut data = [0i8; 8];
                 for i in (0..8).rev() {
-                    data[i] = self.pop()? as i8;
+                    data[i] = self.pop_as()?;
                 }
                 self.vector_unit.load(reg as u8, data)?;
             }
@@ -334,14 +358,9 @@ impl FluxVM {
                 if self.constraints.is_empty() {
                     return Err(FluxError::NoConstraint);
                 }
-                let (lo, hi) = {
-                    let c = self.constraints.first().unwrap();
-                    (c.lo, c.hi)
-                };
                 let value = self.pop()?;
-                let pass = value >= lo && value <= hi;
-                self.proof_ctx.prove_range(value, lo, hi, pass);
-                self.push(if pass { 1 } else { 0 })?;
+                let pass = self.check_all(value);
+                self.push(i32::from(pass))?;
                 if !pass {
                     self.result.pass = false;
                 }
@@ -354,28 +373,31 @@ impl FluxVM {
                 if count_i32 < 0 {
                     return Err(FluxError::InvalidJump(count_i32 as usize));
                 }
-                let count = (count_i32 as usize).min(self.stack.len());
-                let (lo, hi) = {
-                    let c = self.constraints.first().unwrap();
-                    (c.lo, c.hi)
-                };
-                let mut pass_count = 0u32;
+                // a batch of nothing checks nothing, and fewer values than
+                // announced is a broken program
+                let count = count_i32 as usize;
+                if count == 0 || count > self.stack.len() {
+                    return Err(FluxError::StackUnderflow);
+                }
+                let mut pass_count = 0i32;
                 for _ in 0..count {
-                    if let Ok(v) = self.pop() {
-                        if v >= lo && v <= hi {
-                            pass_count += 1;
-                        }
+                    let v = self.pop()?;
+                    if self.check_all(v) {
+                        pass_count += 1;
                     }
                 }
-                self.push(pass_count as i32)?;
+                if pass_count != count_i32 {
+                    self.result.pass = false;
+                }
+                self.push(pass_count)?;
             }
             OpCode::AccumulateMask => {
-                let mask = self.pop()? as u8;
+                let mask = self.pop_as()?;
                 self.handler.accumulate_mask(mask);
                 self.push(self.handler.mask() as i32)?;
             }
             OpCode::ClassifySeverity => {
-                let mask = self.pop()? as u8;
+                let mask = self.pop_as()?;
                 use crate::check::classify_mask;
                 let sev = classify_mask(mask);
                 self.push(sev as i32)?;
@@ -388,13 +410,7 @@ impl FluxVM {
                 self.push(val)?;
             }
             OpCode::QueryBackward => {
-                // Pop depth, return hash at that position
-                let depth = self.pop()? as usize;
-                if depth < self.proof_ctx.chain_len() {
-                    self.push(depth as i32)?; // simplified
-                } else {
-                    self.push(-1)?;
-                }
+                return Err(FluxError::NotImplemented("QUERY_BACKWARD"));
             }
             OpCode::Simplify => {
                 // Pop and push — identity for now (simplification is constraint-dependent)
@@ -423,57 +439,55 @@ impl FluxVM {
             // ── Vector/SIMD ──
             OpCode::VecLoad => {
                 // Load 8 values from stack into vector reg
-                let reg = self.pop()? as u8;
+                let reg = self.pop_as()?;
                 let mut data = [0i8; 8];
                 for i in (0..8).rev() {
-                    data[i] = self.pop()? as i8;
+                    data[i] = self.pop_as()?;
                 }
                 self.vector_unit.load(reg, data)?;
             }
             OpCode::VecStore => {
-                let reg = self.pop()? as u8;
+                let reg = self.pop_as()?;
                 let data = self.vector_unit.store(reg)?;
                 for lane in &data {
                     self.push(*lane as i32)?;
                 }
             }
             OpCode::VecRangeCheck => {
-                let hi = self.pop()? as i8;
-                let lo = self.pop()? as i8;
-                let reg = self.pop()? as u8;
+                let hi = self.pop_as()?;
+                let lo = self.pop_as()?;
+                let reg = self.pop_as()?;
                 let mask = self.vector_unit.range_check(reg, lo, hi)?;
                 self.proof_ctx.prove_vector(mask, lo, hi);
+                if mask != 0xff {
+                    self.result.pass = false;
+                }
                 self.push(mask as i32)?;
             }
             OpCode::VecMaskMerge => {
-                let b = self.pop()? as u8;
-                let a = self.pop()? as u8;
-                self.push((a & b) as i32)?;
+                let b: u8 = self.pop_as()?;
+                let a: u8 = self.pop_as()?;
+                self.push(i32::from(a & b))?;
             }
             OpCode::VecReduce => {
-                let reg = self.pop()? as u8;
+                let reg = self.pop_as()?;
                 let sum = self.vector_unit.reduce(reg)?;
                 self.push(sum)?;
             }
             OpCode::VecGather => {
-                // Pop indices, gather into vector reg
-                let _dst = self.pop()? as u8;
-                let _src = self.pop()? as u8;
-                // Simplified: no-op for gather
+                return Err(FluxError::NotImplemented("VEC_GATHER"));
             }
 
             // ── Control ──
             OpCode::FwdJump => {
-                let offset = self.read_u16(self.pc) as usize;
-                self.pc += 2;
+                let offset = u16::from_le_bytes(self.imm()?) as usize;
                 if self.pc + offset > self.bytecode.len() {
                     return Err(FluxError::InvalidJump(self.pc + offset));
                 }
                 self.pc += offset;
             }
             OpCode::CondJump => {
-                let offset = self.read_u16(self.pc) as usize;
-                self.pc += 2;
+                let offset = u16::from_le_bytes(self.imm()?) as usize;
                 let cond = self.pop()?;
                 if cond != 0 {
                     if self.pc + offset > self.bytecode.len() {
@@ -483,8 +497,7 @@ impl FluxVM {
                 }
             }
             OpCode::CallBounded => {
-                let target = self.read_u16(self.pc) as usize;
-                self.pc += 2;
+                let target = u16::from_le_bytes(self.imm()?) as usize;
                 if target > self.bytecode.len() {
                     return Err(FluxError::InvalidJump(target));
                 }
@@ -495,9 +508,7 @@ impl FluxVM {
                 self.pc = target;
             }
             OpCode::Ret => {
-                if let Some(ret_pc) = self.call_stack.pop() {
-                    self.pc = ret_pc;
-                }
+                self.pc = self.call_stack.pop().ok_or(FluxError::StackUnderflow)?;
             }
             OpCode::Halt => {
                 self.result.cycles = self.cycle_count;
@@ -527,7 +538,7 @@ impl FluxVM {
                     1 => crate::effects::EffectMode::Log,
                     2 => crate::effects::EffectMode::Halt,
                     3 => crate::effects::EffectMode::Broadcast,
-                    _ => crate::effects::EffectMode::Log,
+                    _ => return Err(FluxError::InvalidOpCode(OpCode::SetHandler as u8)),
                 };
             }
             OpCode::EmitEvent => {
@@ -548,10 +559,9 @@ impl FluxVM {
                 self.push(if self.result.pass { 1 } else { 0 })?;
             }
 
-            // ── Parallel (stubs — real parallel via ParallelBatch) ──
+            // ── Parallel: use ParallelBatch from Rust ──
             OpCode::ParDispatch | OpCode::ParMerge | OpCode::ParBarrier | OpCode::ParReduce => {
-                // These are handled externally via ParallelBatch
-                // In-VM, they're identity ops
+                return Err(FluxError::NotImplemented("PAR_*: use ParallelBatch"));
             }
 
             // ── Provenance ──
@@ -573,8 +583,7 @@ impl FluxVM {
                 self.push(val)?;
             }
             OpCode::SnapVerify => {
-                // Always passes in this implementation
-                self.push(1)?;
+                return Err(FluxError::NotImplemented("SNAP_VERIFY"));
             }
 
             // ── Streaming ──
@@ -583,20 +592,29 @@ impl FluxVM {
                 self.stream.open(batch_size.max(1) as usize)?;
             }
             OpCode::StreamCheck => {
-                if self.stream.is_open() {
-                    let value = self.pop()?;
-                    self.stream.push(value)?;
-                }
+                let value = self.pop()?;
+                self.stream.push(value)?;
             }
             OpCode::StreamBatch => {
-                if self.stream.is_open() {
-                    let lo = self.pop()?;
-                    let hi = self.pop()?;
-                    let pass_count = self.stream.check_range(lo, hi);
-                    self.push(pass_count as i32)?;
+                if !self.stream.is_open() {
+                    return Err(FluxError::StreamNotOpen);
                 }
+                let lo = self.pop()?;
+                let hi = self.pop()?;
+                let total = self.stream.buffer_len();
+                if total == 0 {
+                    return Err(FluxError::StackUnderflow);
+                }
+                let pass_count = self.stream.check_range(lo, hi);
+                if pass_count != total {
+                    self.result.pass = false;
+                }
+                self.push(pass_count as i32)?;
             }
             OpCode::StreamClose => {
+                if self.stream.buffer_len() > 0 {
+                    return Err(FluxError::Unfinished);
+                }
                 self.stream.close()?;
             }
         }
@@ -670,6 +688,7 @@ impl FluxVM {
         self.stream.reset();
         self.checkpoints.clear();
         self.call_stack.clear();
+        self.overfull = false;
     }
 
     /// Built-in benchmark: run constraint checks N times, return checks/sec

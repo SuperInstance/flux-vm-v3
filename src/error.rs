@@ -18,6 +18,8 @@ pub enum FluxError {
     StreamAlreadyOpen,
     ProvenanceError(String),
     NotImplemented(&'static str),
+    /// The program stopped without reaching HALT, or left values unchecked.
+    Unfinished,
 }
 
 impl fmt::Display for FluxError {
@@ -37,6 +39,7 @@ impl fmt::Display for FluxError {
             Self::StreamNotOpen => write!(f, "stream not open"),
             Self::StreamAlreadyOpen => write!(f, "stream already open"),
             Self::ProvenanceError(s) => write!(f, "provenance: {s}"),
+            Self::Unfinished => write!(f, "unfinished run"),
             Self::NotImplemented(s) => write!(f, "not implemented: {s}"),
         }
     }
